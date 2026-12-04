@@ -1,9 +1,14 @@
 ﻿using mango_fusion.Models;
 using mango_fusion.Models.Dto;
 using mango_fusion.Utility;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Security.Claims;
+using System.Text;
 
 namespace mango_fusion.Controllers
 {
@@ -91,37 +96,46 @@ namespace mango_fusion.Controllers
             if (ModelState.IsValid)
             {
                 
-                var result = await _userManager.FindByEmailAsync(model.Email);
+                var userFromDb = await _userManager.FindByEmailAsync(model.Email);
+                if(userFromDb!=null)
+                {
+                    bool isValid = await _userManager.CheckPasswordAsync(userFromDb, model.Password);
+                    if(!isValid)
+                    {
+                        _response.Result = new LoginRequestDto();
+                        _response.StatusCode=HttpStatusCode.BadRequest;
+                        _response.IsSuccess = false;
+                        _response.ErrorMessages.Add("invalid credentials");
+                        return BadRequest(_response);
+                    }
+                }
+                JwtSecurityTokenHandler tokenHandler = new();
+                byte[] key = Encoding.ASCII.GetBytes(secretKey);
+                SecurityTokenDescriptor tokenDescriptor = new()
+                {
+                    Subject = new ClaimsIdentity(
+                        [
+                        new ("fullName",userFromDb.Name),
+                        new ("id",userFromDb.Id),
+                        new(ClaimTypes.Email,userFromDb.Email!.ToString()),
+                        new(ClaimTypes.Role,_userManager.GetRolesAsync(userFromDb).Result.FirstOrDefault()!)
+                        ]),
+                    Expires = DateTime.UtcNow.AddDays(7),
+                    SigningCredentials = new(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+                };
+                    
+                SecurityToken token = tokenHandler.CreateToken(tokenDescriptor);
+                LoginResponseDto loginResponse = new()
+                {
+                    Email = userFromDb.Email,
+                    Token = tokenHandler.WriteToken(token),
+                    Role = _userManager.GetRolesAsync(userFromDb).Result.FirstOrDefault()!
+                };
 
-                if (result.Succeeded)
-                {
-                    if (!_roleManager.RoleExistsAsync(SD.Role_Admin).GetAwaiter().GetResult())
-                    {
-                        await _roleManager.CreateAsync(new IdentityRole(SD.Role_Admin));
-                        await _roleManager.CreateAsync(new IdentityRole(SD.Role_Customer));
-                    }
-                    if (model.Role.Equals(SD.Role_Admin, StringComparison.CurrentCultureIgnoreCase))
-                    {
-                        await _userManager.AddToRoleAsync(newUser, SD.Role_Admin);
-                    }
-                    else
-                    {
-                        await _userManager.AddToRoleAsync(newUser, SD.Role_Customer);
-                    }
-                    _response.StatusCode = HttpStatusCode.OK;
-                    _response.IsSuccess = true;
-                    return Ok(_response);
-                }
-                else
-                {
-                    foreach (var error in result.Errors)
-                    {
-                        _response.ErrorMessages.Add(error.Description);
-                    }
-                    _response.StatusCode = HttpStatusCode.BadRequest;
-                    _response.IsSuccess = false;
-                    return BadRequest(_response);
-                }
+                _response.Result = loginResponse;
+                _response.StatusCode= HttpStatusCode.OK;
+                _response.IsSuccess = true;
+                return Ok(_response);
             }
             else
             {
