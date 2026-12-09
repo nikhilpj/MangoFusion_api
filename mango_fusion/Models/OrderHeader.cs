@@ -19,7 +19,7 @@ namespace mango_fusion.Models
         [ForeignKey("ApplicationUserId")]
         public ApplicationUser ApplicationUser { get; set; } = new();
 
-        public double OrderDetail { get; set; }
+        public double OrderTotal { get; set; }
         public string Status { get; set; } = string.Empty;
         public int TotalItem { get; set; }
         public List<OrderDetail> OrderDetails { get; set; } = new();
